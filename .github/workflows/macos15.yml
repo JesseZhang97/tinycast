@@ -2,7 +2,7 @@ name: macOS 15 compatibility
 
 on:
   push:
-    branches: [macos15, codex/macos15, port/**]
+    branches: [main, port/**]
   pull_request:
 
 jobs:

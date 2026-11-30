@@ -1,11 +1,12 @@
 import SwiftUI
 
 struct HyperKeySettingsSection: View {
-    @Environment(AppCore.self) private var core
+    @Environment(MainAppLink.self) private var mainApp
     @Environment(AppSettings.self) private var settings
-    @State private var diagnostics: HyperKeyDiagnostics?
+    @State private var showsDiagnostics = false
 
-    private var manager: HyperKeyManager { core.hyperKey }
+    /// The main app runs the key, so it alone can say how it is doing.
+    private var hyperKey: MainAppStatus.HyperKey { mainApp.status.hyperKey }
 
     private var hyperGlyphs: String { settings.hyperKeyIncludesShift ? "⌃⌥⇧⌘" : "⌃⌥⌘" }
 
@@ -43,8 +44,12 @@ struct HyperKeySettingsSection: View {
             }
 
             if settings.hyperKey != .none {
-                HyperKeyStatusRow(status: manager.status, isShowingDiagnostics: diagnostics != nil) {
-                    diagnostics = diagnostics == nil ? manager.diagnostics() : nil
+                HyperKeyStatusRow(
+                    status: hyperKey.status, takeover: hyperKey.takeover,
+                    isShowingDiagnostics: showsDiagnostics
+                ) {
+                    showsDiagnostics.toggle()
+                    mainApp.send(.inspectHyperKey(diagnostics: showsDiagnostics))
                 }
             }
 
@@ -81,28 +86,25 @@ struct HyperKeySettingsSection: View {
         } header: {
             SettingsSectionHeader(.generalHyperKey)
         }
-        .onChange(of: manager.status) {
-            if diagnostics != nil { diagnostics = manager.diagnostics() }
-        }
+        .onAppear { mainApp.send(.inspectHyperKey(diagnostics: showsDiagnostics)) }
+        .onChange(of: hyperKey.status) { mainApp.send(.inspectHyperKey(diagnostics: showsDiagnostics)) }
 
-        if let diagnostics, settings.hyperKey != .none {
+        if showsDiagnostics, let diagnostics = hyperKey.diagnostics, settings.hyperKey != .none {
             HyperKeyDiagnosticsSection(
                 diagnostics: diagnostics,
-                refresh: { self.diagnostics = manager.diagnostics() },
-                restart: {
-                    manager.restart()
-                    self.diagnostics = manager.diagnostics()
-                })
+                refresh: { mainApp.send(.inspectHyperKey(diagnostics: true)) },
+                restart: { mainApp.send(.restartHyperKey) })
         }
     }
 
     private struct HyperKeyStatusRow: View {
         let status: HyperKeyManager.Status
+        let takeover: HyperKeyDiagnostics.Takeover?
         let isShowingDiagnostics: Bool
         let toggleDiagnostics: () -> Void
 
         var body: some View {
-            SettingsRow(title: String(localized: "Status"), subtitle: detail, subtitleLineLimit: 2) {
+            SettingsRow(title: String(localized: "Status"), subtitle: detail, subtitleLineLimit: 3) {
                 HStack(spacing: Theme.Spacing.sm) {
                     ColorDot(color: tint)
                     Text(title).foregroundStyle(.secondary)
@@ -116,6 +118,7 @@ struct HyperKeySettingsSection: View {
         }
 
         private var title: String {
+            if takeover != nil { return String(localized: "Taken Over") }
             switch status {
             case .off: return String(localized: "Off")
             case .active: return String(localized: "Active")
@@ -127,6 +130,7 @@ struct HyperKeySettingsSection: View {
         }
 
         private var detail: String? {
+            if let takeover { return describe(takeover) }
             switch status {
             case .blocked(let appName):
                 return String(localized: "\(appName) runs its own Hyper Key. Quit it to use this one.")
@@ -139,11 +143,22 @@ struct HyperKeySettingsSection: View {
         }
 
         private var tint: Color {
+            if takeover != nil { return Theme.Colors.destructive }
             switch status {
             case .active: return Theme.Colors.success
             case .needsAccessibility, .paused: return Theme.Colors.warning
             case .off, .blocked, .remapUnavailable: return Theme.Colors.destructive
             }
+        }
+
+        private func describe(_ takeover: HyperKeyDiagnostics.Takeover) -> String {
+            let keyboards = takeover.keyboards.formatted(.list(type: .and))
+            var sentences = [String(localized: "Another app now remaps Caps Lock on \(keyboards).")]
+            if !takeover.likelyApps.isEmpty {
+                sentences.append(
+                    String(localized: "Probably \(takeover.likelyApps.formatted(.list(type: .or)))."))
+            }
+            return sentences.joined(separator: " ")
         }
     }
 }

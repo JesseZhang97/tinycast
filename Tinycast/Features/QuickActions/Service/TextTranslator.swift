@@ -26,37 +26,103 @@ enum TextTranslator {
         }
     }
 
+    private static let readerLanguageOdds = 20.0
+
     /// `TranslationSession(installedSource:)` needs a language; availability reports only a status.
-    static func sourceLanguage(of text: String) -> Locale.Language? {
+    private static func sourceLanguage(of text: String) -> Locale.Language? {
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(text)
-        guard let dominant = recognizer.dominantLanguage, dominant != .undetermined else {
-            return nil
-        }
-        return Locale.Language(identifier: dominant.rawValue)
+        let readerLanguages = SystemLanguages.preferred.map(Locale.Language.init(identifier:))
+        let weighted = recognizer.languageHypotheses(withMaximum: .max)
+            .filter { $0.key != .undetermined }
+            .map { code, probability in
+                let language = Locale.Language(identifier: code.rawValue)
+                let isReaders = readerLanguages.contains { isSameLanguage($0, language) }
+                let odds = isReaders ? readerLanguageOdds : 1
+                return (language: language, weight: probability * odds)
+            }
+        return weighted.max { $0.weight < $1.weight }?.language
     }
 
     /// Installed pairs only: a missing language is downloaded in System Settings, never from here.
     static func translate(_ text: String, to target: Locale.Language) async throws -> String {
+        // Harnesses fold `#available(macOS 26)`, so the OS check has to be one the compiler keeps.
+        guard ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 else {
+            throw Failure.requiresMacOS26
+        }
         guard #available(macOS 26.0, *) else { throw Failure.requiresMacOS26 }
         guard let source = sourceLanguage(of: text) else { throw Failure.undetectableSource }
-        guard !source.isEquivalent(to: target) else { return text }
-        switch await LanguageAvailability().status(from: source, to: target) {
+        guard !isSameLanguage(source, target) else { return text }
+        let availability = LanguageAvailability()
+        switch await availability.status(from: source, to: target) {
         case .installed:
-            break
+            return try await translate(text, from: source, to: target)
         case .supported:
-            throw Failure.notInstalled(language: displayName(of: target))
+            break
         case .unsupported:
             throw Failure.unsupported
         @unknown default:
             throw Failure.unsupported
         }
+        let supported = await availability.supportedLanguages
+        let sources = variants(of: source, among: supported)
+        let targets = variants(of: target, among: supported)
+        if let pair = await installedPair(sources, targets, availability) {
+            return try await translate(text, from: pair.source, to: pair.target)
+        }
+        // Every source spelling already failed, so only a third language can prove the target.
+        let partners = supported.filter {
+            $0.languageCode != source.languageCode && $0.languageCode != target.languageCode
+        }
+        let targetIsInstalled = await installedPair(partners, targets, availability) != nil
+        throw Failure.notInstalled(language: displayName(of: targetIsInstalled ? source : target))
+    }
+
+    @available(macOS 26.0, *)
+    private static func translate(
+        _ text: String, from source: Locale.Language, to target: Locale.Language
+    ) async throws -> String {
         do {
             let session = TranslationSession(installedSource: source, target: target)
             return try await session.translate(text).targetText
         } catch {
+            try Task.checkCancellation()
             throw Failure.failed
         }
+    }
+
+    /// A download is a locale, so the region a bare code resolves to can miss the one installed.
+    @available(macOS 26.0, *)
+    private static func installedPair(
+        _ sources: [Locale.Language], _ targets: [Locale.Language],
+        _ availability: LanguageAvailability
+    ) async -> (source: Locale.Language, target: Locale.Language)? {
+        for source in sources {
+            for target in targets {
+                if await availability.status(from: source, to: target) == .installed {
+                    return (source, target)
+                }
+            }
+        }
+        return nil
+    }
+
+    /// A region is not a language: the translator calls Egyptian into Saudi Arabic an unsupported pair.
+    private static func isSameLanguage(_ lhs: Locale.Language, _ rhs: Locale.Language) -> Bool {
+        let lhs = Locale.Language(identifier: lhs.maximalIdentifier)
+        let rhs = Locale.Language(identifier: rhs.maximalIdentifier)
+        return lhs.languageCode == rhs.languageCode && lhs.script == rhs.script
+    }
+
+    /// Region may move, since one English is another's asset, but a different script is a language.
+    private static func variants(
+        of language: Locale.Language, among supported: [Locale.Language]
+    ) -> [Locale.Language] {
+        [language]
+            + supported.filter {
+                $0.languageCode == language.languageCode && $0.script == language.script
+                    && !$0.isEquivalent(to: language)
+            }
     }
 
     /// Minimal, not maximal: the maximal form would spell `es` "Spanish (Latin, Spain)" in a menu.
@@ -67,7 +133,9 @@ enum TextTranslator {
 
     /// The framework's own list, so the picker cannot offer a pair that only fails at press time.
     static func supportedLanguages() async -> [Locale.Language] {
-        await LanguageAvailability().supportedLanguages
+        guard ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 else { return [] }
+        guard #available(macOS 26.0, *) else { return [] }
+        return await LanguageAvailability().supportedLanguages
             .sorted { displayName(of: $0) < displayName(of: $1) }
     }
 }

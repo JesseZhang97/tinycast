@@ -122,14 +122,58 @@ final class SnippetCoordinator {
     // MARK: - Browsing and editing
 
     /// The switch gates the browser, the way Search Files re-checks its own before opening.
-    func showSnippets() {
+    func showSnippets(query: String = "") {
         guard settings.snippetsEnabled else { return }
-        paletteCoordinator.togglePalette(mode: .snippets)
+        paletteCoordinator.togglePalette(mode: .snippets, seeding: query.isEmpty ? nil : query)
     }
 
     func editSnippet(_ record: StoredSnippet?) {
         guard settings.snippetsEnabled else { return }
         editor = SnippetEditorSession(record: record)
+        paletteCoordinator.showPalette(mode: .snippetEditor)
+    }
+
+    /// Starts from the text selected in the app in front, read through Accessibility, never ⌘C.
+    func createSnippetFromSelection() {
+        guard settings.snippetsEnabled else { return }
+        let selection = paletteCoordinator.targetApp.flatMap(AccessibilityText.selection(in:))
+        createSnippet(name: "", text: selection ?? "", keyword: "")
+    }
+
+    /// A link's batch, written only once the reader agrees; copies already here are skipped.
+    func importSnippets(offered incoming: [Snippet]) async {
+        guard settings.snippetsEnabled, !incoming.isEmpty else { return }
+        guard
+            await core.confirm(
+                title: String(localized: "Add \(incoming.count) snippets from a link?"),
+                message: ListFormatter.localizedString(byJoining: incoming.map(\.name)),
+                symbol: "curlybraces", confirmTitle: String(localized: "Add"), tone: .neutral,
+                confirmRole: .standard)
+        else { return }
+        // Matched as a backup import matches, so the same link twice leaves no second copy.
+        let existing = Set(store.snippets.map { [$0.snippet.name, $0.snippet.text] })
+        let fresh = incoming.filter { !existing.contains([$0.name, $0.text]) }
+        guard !fresh.isEmpty else {
+            return core.showMessage(String(localized: "Nothing to Import"), tone: .neutral)
+        }
+        do {
+            let created = try await store.importSnippets(fresh)
+            core.showMessage(String(localized: "Imported \(created.count) snippets."))
+        } catch {
+            await core.showNotice(
+                title: String(localized: "Import Failed"), message: error.localizedDescription,
+                symbol: "curlybraces", tone: .danger)
+        }
+    }
+
+    /// A new snippet already filled in, from a link; nothing is written until it is saved.
+    func createSnippet(name: String, text: String, keyword: String) {
+        guard settings.snippetsEnabled else { return }
+        let editor = SnippetEditorSession(record: nil)
+        editor.name = name
+        editor.text = text
+        editor.keyword = keyword
+        self.editor = editor
         paletteCoordinator.showPalette(mode: .snippetEditor)
     }
 
@@ -143,14 +187,18 @@ final class SnippetCoordinator {
         let snippet = editor.snippet
         defer { editor.isSaving = false }
         do {
+            let confirmation: String
             if var record = editor.record {
                 record.snippet = snippet
                 try await store.save(record)
+                confirmation = String(localized: "Snippet saved")
             } else {
                 try await store.create(snippet)
+                confirmation = String(localized: "Snippet created")
             }
             guard !Task.isCancelled, self.editor === editor else { return }
             cancelSnippetEditing()
+            showMessage(confirmation, .success)
         } catch {
             guard !Task.isCancelled, self.editor === editor else { return }
             editor.errorMessage = error.localizedDescription
@@ -173,6 +221,23 @@ final class SnippetCoordinator {
     func showSnippetInFinder(_ record: StoredSnippet) {
         paletteCoordinator.hidePalette(restoreFocus: false)
         AppLauncher.showInFinder(record.fileURL)
+    }
+
+    func toggleSnippetPinned(id: StoredSnippet.ID) async {
+        guard settings.snippetsEnabled, var record = store.record(id: id) else { return }
+        record.snippet.isPinned.toggle()
+        do {
+            try await store.save(record)
+        } catch {
+            await core.showNotice(
+                title: String(localized: "Couldn’t Save the Change"),
+                message: error.localizedDescription, symbol: "pin", tone: .danger)
+            return
+        }
+        guard palette.mode == .snippets,
+            let index = store.browserRows(matching: palette.query).firstIndex(where: { $0.id == id })
+        else { return }
+        palette.selection = index
     }
 
     func deleteSnippet(id: StoredSnippet.ID) async {
@@ -234,6 +299,45 @@ final class SnippetCoordinator {
         // One of our own editors is only reachable again once the palette hands key back to it.
         paletteCoordinator.hidePalette(restoreFocus: target?.ownEditor != nil)
         expandSnippet(id: id, target: target)
+    }
+
+    func performFromPalette(_ action: SnippetDefaultAction, id: StoredSnippet.ID) {
+        switch action {
+        case .paste: expandSnippetFromPalette(id: id)
+        case .copy: copySnippetFromPalette(id: id)
+        }
+    }
+
+    /// Unmarked, so the expansion enters clipboard history like any other copy.
+    func copySnippetFromPalette(id: StoredSnippet.ID) {
+        let target = windowController.previousTarget
+        paletteCoordinator.hidePalette()
+        let records = store.snippets
+        guard let record = records.first(where: { $0.id == id }) else { return }
+        let context = injector.captureExpansionContext(
+            target: target,
+            clipboardHistory: clipboardHistoryForExpansion())
+        let result = SnippetTemplateEngine.expand(record, snippets: records, context: context)
+        guard result.missingArguments.isEmpty else {
+            promptSnippetArguments(
+                record: record,
+                records: records,
+                context: context,
+                missingArgs: result.missingArguments,
+                onCancel: { target?.restoreFocus() },
+                onExpanded: { [weak self] result in
+                    self?.copy(result, of: record)
+                    target?.restoreFocus()
+                })
+            return
+        }
+        copy(result, of: record)
+    }
+
+    private func copy(_ result: SnippetTemplateEngine.ExpansionResult, of record: StoredSnippet) {
+        Paster.copyPlainText(result.text)
+        guard record.snippet.showsConfirmation else { return }
+        showMessage(String(localized: "Copied \(record.snippet.name)"), .success)
     }
 
     /// A shortcut lands where the caret is; over the palette, that's what the palette covered.
@@ -328,11 +432,20 @@ final class SnippetCoordinator {
                 records: records,
                 context: context,
                 missingArgs: result.missingArguments,
-                target: target,
-                expectedKeyword: expectedKeyword,
-                keywordLength: keywordLength,
-                automaticGeneration: automaticGeneration,
-                confirmation: confirmation)
+                onCancel: { [weak self] in
+                    self?.injector.cancelArgumentPrompt(
+                        automaticGeneration: automaticGeneration,
+                        target: target)
+                },
+                onExpanded: { [weak self] result in
+                    self?.completeSnippetExpansion(
+                        result,
+                        target: target,
+                        expectedKeyword: expectedKeyword,
+                        keywordLength: keywordLength,
+                        automaticGeneration: automaticGeneration,
+                        confirmation: confirmation)
+                })
             return
         }
         completeSnippetExpansion(
@@ -349,44 +462,24 @@ final class SnippetCoordinator {
         records: [StoredSnippet],
         context: SnippetTemplateEngine.ExpansionContext,
         missingArgs: [SnippetTemplateEngine.MissingArgument],
-        target: InjectionTarget?,
-        expectedKeyword: String?,
-        keywordLength: Int,
-        automaticGeneration: UInt?,
-        confirmation: String?
+        onCancel: @escaping @MainActor () -> Void,
+        onExpanded: @escaping @MainActor (SnippetTemplateEngine.ExpansionResult) -> Void
     ) {
         // The open dialog would refuse this prompt, and its end must not clear the flag under it.
-        guard !core.isShowingDialog else {
-            injector.cancelArgumentPrompt(
-                automaticGeneration: automaticGeneration,
-                target: target)
-            return
-        }
+        guard !core.isShowingDialog else { return onCancel() }
         listener.isPromptingForArguments = true
         Task {
             let arguments = await core.fillSnippetArguments(
                 snippetName: record.snippet.name,
                 arguments: missingArgs)
             listener.isPromptingForArguments = false
-            guard let arguments else {
-                injector.cancelArgumentPrompt(
-                    automaticGeneration: automaticGeneration,
-                    target: target)
-                return
-            }
-
-            let result = SnippetTemplateEngine.expand(
-                record,
-                snippets: records,
-                context: context,
-                userArguments: arguments)
-            completeSnippetExpansion(
-                result,
-                target: target,
-                expectedKeyword: expectedKeyword,
-                keywordLength: keywordLength,
-                automaticGeneration: automaticGeneration,
-                confirmation: confirmation)
+            guard let arguments else { return onCancel() }
+            onExpanded(
+                SnippetTemplateEngine.expand(
+                    record,
+                    snippets: records,
+                    context: context,
+                    userArguments: arguments))
         }
     }
 

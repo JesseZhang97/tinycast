@@ -7,6 +7,8 @@ enum ModifierKey: String, CaseIterable, Codable, Sendable {
     case leftCommand, rightCommand
     case globe
 
+    static let globeGlyph = "🌐︎"
+
     var modifier: DoubleTapModifier? {
         switch self {
         case .leftControl, .rightControl: .control
@@ -25,13 +27,13 @@ enum ModifierKey: String, CaseIterable, Codable, Sendable {
         }
     }
 
-    var keycaps: [String] { (side.map { [$0] } ?? []) + [modifier?.glyph ?? "🌐︎"] }
+    var keycaps: [String] { (side.map { [$0] } ?? []) + [modifier?.glyph ?? Self.globeGlyph] }
 
     var singleBinding: HotKeyBinding { self == .globe ? .globe : .modifier(self) }
     var doubleBinding: HotKeyBinding { self == .globe ? .doubleGlobe : .doubleModifier(self) }
 
     // Device masks identify both keys even when their shared, generic modifier bit stays set.
-    private var deviceMask: UInt64 {
+    var deviceMask: UInt64 {
         switch self {
         case .leftControl: 0x0001
         case .rightControl: 0x2000
@@ -52,4 +54,8 @@ enum ModifierKey: String, CaseIterable, Codable, Sendable {
     }
 
     func isHeld(in flags: UInt64) -> Bool { deviceMask & flags != 0 }
+
+    func otherSideIsHeld(in flags: UInt64) -> Bool {
+        Self.allCases.contains { $0 != self && $0.modifier == modifier && $0.isHeld(in: flags) }
+    }
 }

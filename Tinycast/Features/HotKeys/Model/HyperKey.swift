@@ -2,7 +2,7 @@ import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 
-enum HyperKeyPhysicalKey: String, CaseIterable, Identifiable, Sendable {
+enum HyperKeyPhysicalKey: String, CaseIterable, Codable, Identifiable, Sendable {
     case none
     case capsLock
     case leftControl, leftShift, leftOption, leftCommand
@@ -93,7 +93,7 @@ enum HyperKeyPhysicalKey: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-struct HyperKeyRoute: Equatable, Sendable {
+struct HyperKeyRoute: Codable, Equatable, Sendable {
     let key: HyperKeyPhysicalKey
     let tapKeyCode: Int
     /// Whose device bit tells press from release; nil for F18, which arrives as keyDown/keyUp.
@@ -106,4 +106,24 @@ enum HyperKeyQuickPress: String, CaseIterable, Sendable {
     case none
     case originalKey
     case escape
+
+    enum Effect: Equatable, Sendable {
+        case escape
+        case setCapsLock(Bool)
+        case switchInputSource
+    }
+
+    /// Like macOS, only turning Caps Lock on needs a deliberate hold; any press turns it off.
+    func effect(heldFor duration: TimeInterval, capsLockOn: Bool, switchesInputSource: Bool) -> Effect? {
+        switch self {
+        case .none:
+            return nil
+        case .escape:
+            return .escape
+        case .originalKey:
+            if capsLockOn { return .setCapsLock(false) }
+            if duration >= (switchesInputSource ? 0.15 : 0.075) { return .setCapsLock(true) }
+            return switchesInputSource ? .switchInputSource : nil
+        }
+    }
 }

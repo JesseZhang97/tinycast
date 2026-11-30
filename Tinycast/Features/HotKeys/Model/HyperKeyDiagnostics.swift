@@ -1,12 +1,22 @@
 import Foundation
 
-struct HyperKeyDiagnostics: Equatable, Sendable {
-    struct ConflictingApp: Equatable, Sendable {
+struct HyperKeyDiagnostics: Codable, Equatable, Sendable {
+    struct ConflictingApp: Codable, Equatable, Sendable {
         let name: String
         let severity: HyperKeyConflictPolicy.Severity
     }
 
-    struct SecureInput: Equatable, Sendable {
+    struct Takeover: Codable, Equatable, Sendable {
+        let keyboards: [String]
+        let likelyApps: [String]
+    }
+
+    struct KeyboardTap: Codable, Equatable, Sendable {
+        let appName: String
+        let isSlow: Bool
+    }
+
+    struct SecureInput: Codable, Equatable, Sendable {
         let reportedOwner: String?
         let ownerIsLoginWindow: Bool
         let likelyOwners: [String]
@@ -22,6 +32,8 @@ struct HyperKeyDiagnostics: Equatable, Sendable {
     let karabinerVirtualKeyboards: [String]
     let karabinerConflict: Bool
     let capsLockMappingConflicts: [String]
+    let takeover: Takeover?
+    let keyboardTaps: [KeyboardTap]
     let secureInputCompatibilityActive: Bool
     /// Nil while Secure Input is off.
     let secureInput: SecureInput?

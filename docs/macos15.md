@@ -1,7 +1,7 @@
 # Maintaining the macOS 15 branch
 
 This branch carries the smallest practical compatibility delta on top of Tinycast's upstream `main`.
-It builds with Xcode 26 and the current SDK while retaining a macOS 15 deployment target.
+It builds with Xcode 27 and the current SDK while retaining a macOS 15 deployment target.
 
 ## Syncing upstream
 
@@ -26,12 +26,21 @@ availability error usually means upstream adopted another macOS 26 API. Put its 
 
 - Liquid Glass remains native on macOS 26. macOS 15 renders the same shapes with material, frost,
   border and elevation fallbacks from `Theme.swift`. Panel backdrops go through `GlassEffectView`,
-  which uses `NSVisualEffectView` on macOS 15. Call sites use `frosted` / `frostedMenu` /
-  `frostedPanel` / `glassButtonStyle()`, never a raw `.glassEffect` or `.buttonStyle(.glass)`.
+  which uses `NSVisualEffectView` on macOS 15. Call sites use `frosted` / `frosted(in:tint:)` /
+  `frostedMenu` / `frostedPanel` / `glassButtonStyle()`, never a raw `.glassEffect` or
+  `.buttonStyle(.glass)`. The palette's square backdrop is `PaletteGlassBackdrop` (`.identity` while
+  compact). Compact-bar morphing goes through `GlassGrouping`, which is `GlassEffectContainer` on
+  macOS 26 and a plain group on macOS 15.
 - Apple Intelligence uses Foundation Models and remains available only on macOS 26. Other configured
   AI providers continue to work on macOS 15. Status goes through `AIProviderFactory.appleIntelligenceStatus()`,
-  which reports `.unsupportedOS` below macOS 26. Type checks go through
-  `AIProviderFactory.isAppleIntelligence(_:)`, which is false below macOS 26.
+  which reports `.unsupportedOS` below macOS 26. `.unsupportedOS` is not supported, so System Settings
+  is not offered. Type checks go through `AIProviderFactory.isAppleIntelligence(_:)`, which is false
+  below macOS 26.
+- OpenCode's local MCP bridge uses `NetworkListener` on macOS 26 and `NWListener` below it. The
+  choice is `ProcessInfo`, because a harness compiled at the 26 SDK floor folds `#available`.
+- Onboarding's Raycast file drop uses the macOS 26 session APIs there and `onDrop` below.
+- `HyperKeyEngine` has an explicit initializer. Its private stored properties hide the memberwise
+  one from the harness and from the Intel slice of a universal build.
 - Apple's directly constructed translation session is macOS 26-only. Translate reports that limitation
   on macOS 15 rather than crashing or preventing the rest of Quick Actions from working.
 - Typed `NotificationCenter` observers (`addObserver(of:for:)`, `DidTerminateApplicationMessage`)

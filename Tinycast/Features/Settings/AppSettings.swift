@@ -249,12 +249,8 @@ final class AppSettings {
         didSet { defaults.set(compactMode, forKey: Key.compactMode.rawValue) }
     }
 
-    /// Pin favorite app icons to the right of the compact search bar (⌘1–⌘5 to launch).
-    var showFavoritesInCompactMode: Bool {
-        didSet {
-            defaults.set(
-                showFavoritesInCompactMode, forKey: Key.showFavoritesInCompactMode.rawValue)
-        }
+    var compactBarCommands: [CommandID] {
+        didSet { defaults.set(compactBarCommands.map(\.rawValue), forKey: Key.compactBarCommands.rawValue) }
     }
 
     /// Summon the palette on the display under the pointer instead of the one holding the menu bar.
@@ -275,6 +271,15 @@ final class AppSettings {
     /// Lets the panel be dragged by its top edge; off by default, so most launches never grab it.
     var paletteDraggable: Bool {
         didSet { defaults.set(paletteDraggable, forKey: Key.paletteDraggable.rawValue) }
+    }
+
+    /// Off, every surface changes at once; on, Reduce Motion still trims movement where it did.
+    var animationsEnabled: Bool {
+        didSet { defaults.set(animationsEnabled, forKey: Key.animationsEnabled.rawValue) }
+    }
+
+    var iconStyle: IconStyle {
+        didSet { defaults.set(iconStyle.rawValue, forKey: Key.iconStyle.rawValue) }
     }
 
     /// Where a drag left the panel's top-left, per display and relative to it.
@@ -343,6 +348,13 @@ final class AppSettings {
         }
     }
 
+    var fileSearchIncludesHiddenFiles: Bool {
+        didSet {
+            defaults.set(
+                fileSearchIncludesHiddenFiles, forKey: Key.fileSearchIncludesHiddenFiles.rawValue)
+        }
+    }
+
     var notesEnabled: Bool {
         didSet { defaults.set(notesEnabled, forKey: Key.notesEnabled.rawValue) }
     }
@@ -379,6 +391,10 @@ final class AppSettings {
         didSet { defaults.set(dictationLiveInsertion, forKey: Key.dictationLiveInsertion.rawValue) }
     }
 
+    var dictationPlaysSounds: Bool {
+        didSet { defaults.set(dictationPlaysSounds, forKey: Key.dictationPlaysSounds.rawValue) }
+    }
+
     var dictationIdleRelease: DictationIdleRelease {
         didSet { defaults.set(dictationIdleRelease.rawValue, forKey: Key.dictationIdleRelease.rawValue) }
     }
@@ -393,6 +409,10 @@ final class AppSettings {
 
     var notesShowsFormattingBar: Bool {
         didSet { defaults.set(notesShowsFormattingBar, forKey: Key.notesShowsFormattingBar.rawValue) }
+    }
+
+    var notesShowsInMenuBar: Bool {
+        didSet { defaults.set(notesShowsInMenuBar, forKey: Key.notesShowsInMenuBar.rawValue) }
     }
 
     /// The notes folder as the user wrote it, `~` allowed; nil keeps it in Application Support.
@@ -437,6 +457,10 @@ final class AppSettings {
     /// The snippets folder as the user wrote it, `~` allowed; nil keeps it in Application Support.
     var snippetsFolder: String? {
         didSet { defaults.set(snippetsFolder, forKey: Key.snippetsFolder.rawValue) }
+    }
+
+    var snippetDefaultAction: SnippetDefaultAction {
+        didSet { defaults.set(snippetDefaultAction.rawValue, forKey: Key.snippetDefaultAction.rawValue) }
     }
 
     var navigationEnabled: Bool {
@@ -568,7 +592,7 @@ final class AppSettings {
         didSet { defaults.set(hideCurrentEvent.rawValue, forKey: Key.hideCurrentEvent.rawValue) }
     }
 
-    /// Off means fully off: no launcher entries, and a still-registered shortcut moves nothing.
+    /// Off means fully off: no launcher entries and no registered shortcut.
     var windowManagementEnabled: Bool {
         didSet {
             defaults.set(windowManagementEnabled, forKey: Key.windowManagementEnabled.rawValue)
@@ -607,7 +631,17 @@ final class AppSettings {
         didSet { defaults.set(windowCycle.rawValue, forKey: Key.windowCycle.rawValue) }
     }
 
-    /// Off means fully off, down to a still-registered shortcut opening nothing.
+    var windowWrapsDisplays: Bool {
+        didSet { defaults.set(windowWrapsDisplays, forKey: Key.windowWrapsDisplays.rawValue) }
+    }
+
+    var windowKeepsProportions: Bool {
+        didSet {
+            defaults.set(windowKeepsProportions, forKey: Key.windowKeepsProportions.rawValue)
+        }
+    }
+
+    /// Off means fully off: no launcher entries and no registered shortcut.
     var quicklinksEnabled: Bool {
         didSet { defaults.set(quicklinksEnabled, forKey: Key.quicklinksEnabled.rawValue) }
     }
@@ -654,6 +688,169 @@ final class AppSettings {
         didSet { defaults.set(settingsFileEnabled, forKey: Key.settingsFileEnabled.rawValue) }
     }
 
+    /// Sends this Mac's data to iCloud, so only the iCloud Sync pane may turn it on.
+    var iCloudSyncEnabled: Bool {
+        didSet { defaults.set(iCloudSyncEnabled, forKey: Key.iCloudSyncEnabled.rawValue) }
+    }
+
+    /// The categories this Mac leaves out; stored as exclusions, so a new category starts synced.
+    var iCloudSyncDisabledCategories: Set<SyncCategory> {
+        didSet {
+            defaults.set(
+                iCloudSyncDisabledCategories.map(\.rawValue).sorted(),
+                forKey: Key.iCloudSyncDisabledCategories.rawValue)
+        }
+    }
+
+    var iCloudSyncOptedInCategories: Set<SyncCategory> {
+        didSet {
+            defaults.set(
+                iCloudSyncOptedInCategories.map(\.rawValue).sorted(),
+                forKey: Key.iCloudSyncOptedInCategories.rawValue)
+        }
+    }
+
+    /// Rows a link from outside may run without asking; only `DeepLinkCoordinator` adds to it.
+    var allowedDeepLinks: [String] {
+        didSet { defaults.set(allowedDeepLinks, forKey: Key.allowedDeepLinks.rawValue) }
+    }
+
+    /// Adopts what another process stored, through each property, so its observers run here too.
+    func reload() {
+        let stored = AppSettings()
+        for key in Key.allCases { adopt(key, from: stored) }
+    }
+
+    /// Not in defaults: the login item is the system's, so it is read back rather than told.
+    func reloadLaunchAtLogin() {
+        let enabled = LaunchAtLogin.isEnabled
+        if launchAtLogin != enabled { launchAtLogin = enabled }
+    }
+
+    /// Exhaustive, so a new key can't build unadopted; key order moves size before position.
+    private func adopt(_ key: Key, from stored: AppSettings) {
+        switch key {
+        case .clipboardEnabled: adopt(\.clipboardEnabled, from: stored)
+        case .clipboardTextSearchEnabled: adopt(\.clipboardTextSearchEnabled, from: stored)
+        case .clipboardRetention: adopt(\.clipboardRetention, from: stored)
+        case .clipboardDefaultAction: adopt(\.clipboardDefaultAction, from: stored)
+        case .clipboardDisabledApps: adopt(\.clipboardDisabledApps, from: stored)
+        case .hyperKey: adopt(\.hyperKey, from: stored)
+        case .hyperKeyIncludesShift: adopt(\.hyperKeyIncludesShift, from: stored)
+        case .hyperKeyQuickPress: adopt(\.hyperKeyQuickPress, from: stored)
+        case .hyperKeySecureInputCompatibility: adopt(\.hyperKeySecureInputCompatibility, from: stored)
+        case .emojiSkinTone: adopt(\.emojiSkinTone, from: stored)
+        case .emojiGridColumns: adopt(\.emojiGridColumns, from: stored)
+        case .showInMenuBar: adopt(\.showInMenuBar, from: stored)
+        case .automaticallyCheckForUpdates: adopt(\.automaticallyCheckForUpdates, from: stored)
+        case .popToRootTimeout: adopt(\.popToRootTimeout, from: stored)
+        case .escapeKeyBehavior: adopt(\.escapeKeyBehavior, from: stored)
+        case .appearance: adopt(\.appearance, from: stored)
+        case .language: adopt(\.language, from: stored)
+        case .calcNumberStyle: adopt(\.calcNumberStyle, from: stored)
+        case .interfaceSize: adopt(\.interfaceSize, from: stored)
+        case .compactMode: adopt(\.compactMode, from: stored)
+        case .compactBarCommands: adopt(\.compactBarCommands, from: stored)
+        case .searchScopes: adopt(\.searchScopes, from: stored)
+        case .launcherShowsSuggestions: adopt(\.launcherShowsSuggestions, from: stored)
+        case .rootSearchSensitivity: adopt(\.rootSearchSensitivity, from: stored)
+        case .openOnCursorScreen: adopt(\.openOnCursorScreen, from: stored)
+        case .autoSwitchInputSource: adopt(\.autoSwitchInputSourceID, from: stored)
+        case .paletteDraggable: adopt(\.paletteDraggable, from: stored)
+        case .animationsEnabled: adopt(\.animationsEnabled, from: stored)
+        case .iconStyle: adopt(\.iconStyle, from: stored)
+        case .palettePosition: adopt(\.palettePositions, from: stored)
+        case .paletteExpandedCenterDisplays: adopt(\.paletteExpandedCenterDisplays, from: stored)
+        case .fileSearchEnabled: adopt(\.fileSearchEnabled, from: stored)
+        case .fileSearchScopes: adopt(\.fileSearchScopes, from: stored)
+        case .fileSearchIgnorePatterns: adopt(\.fileSearchIgnorePatterns, from: stored)
+        case .fileSearchRemovedDefaultPatterns: adopt(\.fileSearchRemovedDefaultPatterns, from: stored)
+        case .fileSearchShowInLauncher: adopt(\.fileSearchShowInLauncher, from: stored)
+        case .fileSearchIncludesHiddenFiles: adopt(\.fileSearchIncludesHiddenFiles, from: stored)
+        case .notesEnabled: adopt(\.notesEnabled, from: stored)
+        case .notesRendersMarkdown: adopt(\.notesRendersMarkdown, from: stored)
+        case .notesShowsFormattingBar: adopt(\.notesShowsFormattingBar, from: stored)
+        case .notesShowsInMenuBar: adopt(\.notesShowsInMenuBar, from: stored)
+        case .notesFolder: adopt(\.notesFolder, from: stored)
+        case .customCommandsEnabled: adopt(\.customCommandsEnabled, from: stored)
+        case .customCommandsShowInLauncher: adopt(\.customCommandsShowInLauncher, from: stored)
+        case .snippetsEnabled: adopt(\.snippetsEnabled, from: stored)
+        case .snippetsShowInLauncher: adopt(\.snippetsShowInLauncher, from: stored)
+        case .snippetsFolder: adopt(\.snippetsFolder, from: stored)
+        case .snippetDefaultAction: adopt(\.snippetDefaultAction, from: stored)
+        case .navigationEnabled: adopt(\.navigationEnabled, from: stored)
+        case .menuSearchDisabledApps: adopt(\.menuSearchDisabledApps, from: stored)
+        case .menuSearchShowsAppleMenu: adopt(\.menuSearchShowsAppleMenu, from: stored)
+        case .windowManagementEnabled: adopt(\.windowManagementEnabled, from: stored)
+        case .windowManagementShowInLauncher: adopt(\.windowManagementShowInLauncher, from: stored)
+        case .windowGap: adopt(\.windowGap, from: stored)
+        case .windowCycle: adopt(\.windowCycle, from: stored)
+        case .windowWrapsDisplays: adopt(\.windowWrapsDisplays, from: stored)
+        case .windowKeepsProportions: adopt(\.windowKeepsProportions, from: stored)
+        case .windowLayoutsShowInLauncher: adopt(\.windowLayoutsShowInLauncher, from: stored)
+        case .windowRoomsShowInLauncher: adopt(\.windowRoomsShowInLauncher, from: stored)
+        case .quicklinksEnabled: adopt(\.quicklinksEnabled, from: stored)
+        case .quicklinksShowInLauncher: adopt(\.quicklinksShowInLauncher, from: stored)
+        case .quicklinkOpensNewWindow: adopt(\.quicklinkOpensNewWindow, from: stored)
+        case .quicklinkPassesSelectedText: adopt(\.quicklinkPassesSelectedText, from: stored)
+        case .quicklinkConfirmsBeforeDelete: adopt(\.quicklinkConfirmsBeforeDelete, from: stored)
+        case .appleShortcutsEnabled: adopt(\.appleShortcutsEnabled, from: stored)
+        case .extensionsEnabled: adopt(\.extensionsEnabled, from: stored)
+        case .extensionsShowInLauncher: adopt(\.extensionsShowInLauncher, from: stored)
+        case .extensionPackageManager: adopt(\.extensionPackageManager, from: stored)
+        case .extensionCustomSearchPaths: adopt(\.extensionCustomSearchPaths, from: stored)
+        case .calendarEnabled: adopt(\.calendarEnabled, from: stored)
+        case .calendarShowInLauncher: adopt(\.calendarShowInLauncher, from: stored)
+        case .calendarLauncherLimit: adopt(\.calendarLauncherLimit, from: stored)
+        case .calendarSpan: adopt(\.calendarSpan, from: stored)
+        case .joinWindowMinutes: adopt(\.joinWindowMinutes, from: stored)
+        case .autoJoinMeetings: adopt(\.autoJoinMeetings, from: stored)
+        case .autoJoinConfirms: adopt(\.autoJoinConfirms, from: stored)
+        case .autoJoinNamedProvidersOnly: adopt(\.autoJoinNamedProvidersOnly, from: stored)
+        case .cameraPreview: adopt(\.cameraPreview, from: stored)
+        case .meetingBrowser: adopt(\.meetingBrowserBundleID, from: stored)
+        case .menuBarEvents: adopt(\.menuBarEvents, from: stored)
+        case .calendarMenuBarDisplay: adopt(\.calendarMenuBarDisplay, from: stored)
+        case .menuBarLinkedEventsOnly: adopt(\.menuBarLinkedEventsOnly, from: stored)
+        case .calendarMenuBarHidesWhenEmpty: adopt(\.calendarMenuBarHidesWhenEmpty, from: stored)
+        case .hideCurrentEvent: adopt(\.hideCurrentEvent, from: stored)
+        case .aiEnabled: adopt(\.aiEnabled, from: stored)
+        case .mcpEnabled: adopt(\.mcpEnabled, from: stored)
+        case .quickActionsEnabled: adopt(\.quickActionsEnabled, from: stored)
+        case .dictationEnabled: adopt(\.dictationEnabled, from: stored)
+        case .dictationMode: adopt(\.dictationMode, from: stored)
+        case .dictationModel: adopt(\.dictationModel, from: stored)
+        case .dictationMicrophone: adopt(\.dictationMicrophone, from: stored)
+        case .dictationDestination: adopt(\.dictationDestination, from: stored)
+        case .dictationAdaptsCapitalization: adopt(\.dictationAdaptsCapitalization, from: stored)
+        case .dictationLiveInsertion: adopt(\.dictationLiveInsertion, from: stored)
+        case .dictationPlaysSounds: adopt(\.dictationPlaysSounds, from: stored)
+        case .dictationIdleRelease: adopt(\.dictationIdleRelease, from: stored)
+        case .dictationLanguage: adopt(\.dictationLanguage, from: stored)
+        case .supportReminders: adopt(\.supportRemindersEnabled, from: stored)
+        case .settingsFileEnabled: adopt(\.settingsFileEnabled, from: stored)
+        case .iCloudSyncEnabled: adopt(\.iCloudSyncEnabled, from: stored)
+        case .iCloudSyncDisabledCategories: adopt(\.iCloudSyncDisabledCategories, from: stored)
+        case .iCloudSyncOptedInCategories: adopt(\.iCloudSyncOptedInCategories, from: stored)
+        case .allowedDeepLinks: adopt(\.allowedDeepLinks, from: stored)
+        // Read by the AI, Quick Actions and MCP stores, which reload themselves.
+        case .aiInstalledProviders, .aiConnections, .aiDefaultModel, .aiWebSearch, .aiChoices,
+            .aiExpandsReasoning, .aiUsageMenuBar, .aiUsageAlerts, .aiSystemPrompt,
+            .aiSystemPromptEnabled, .aiRetention, .aiOpensTo, .aiNewChatAfter, .aiToolRounds,
+            .aiShownModels, .aiDisabledRoutes, .aiInstalledOverrides,
+            .mcpServers, .quickActionModel, .quickActionModelOverrides, .quickActionPreviews,
+            .quickActionInstructions, .quickActionLanguage:
+            break
+        }
+    }
+
+    private func adopt<Value: Equatable>(
+        _ property: ReferenceWritableKeyPath<AppSettings, Value>, from stored: AppSettings
+    ) {
+        let value = stored[keyPath: property]
+        if self[keyPath: property] != value { self[keyPath: property] = value }
+    }
+
     /// With no per-app list the bundle follows macOS's languages, so this runs before any lookup.
     static func pinLanguage() {
         UserDefaults.standard.set([storedLanguage.rawValue], forKey: Key.language.rawValue)
@@ -664,7 +861,7 @@ final class AppSettings {
         AppLanguage(
             storedPreferences: Bundle.main.bundleIdentifier
                 .flatMap(UserDefaults.standard.persistentDomain(forName:))?[Key.language.rawValue]
-                as? [String])
+                as? [String], systemPreferences: SystemLanguages.preferred)
     }
 
     init() {
@@ -724,11 +921,12 @@ final class AppSettings {
         interfaceSize =
             defaults.string(forKey: Key.interfaceSize.rawValue).flatMap(InterfaceSize.init)
             ?? .standard
-        compactMode = defaults.bool(forKey: Key.compactMode.rawValue)
-        // Defaults to true, so absence must be distinguished from a stored `false`.
-        showFavoritesInCompactMode =
-            defaults.object(forKey: Key.showFavoritesInCompactMode.rawValue) == nil
-            || defaults.bool(forKey: Key.showFavoritesInCompactMode.rawValue)
+        compactMode =
+            defaults.object(forKey: Key.compactMode.rawValue) == nil
+            || defaults.bool(forKey: Key.compactMode.rawValue)
+        compactBarCommands =
+            defaults.stringArray(forKey: Key.compactBarCommands.rawValue)
+            .flatMap(CommandID.compactBarCommands(from:)) ?? CommandID.defaultCompactBarCommands
         // Unset seeds the defaults; a stored empty array is a deliberately cleared list.
         searchScopes =
             defaults.stringArray(forKey: Key.searchScopes.rawValue) ?? SearchScopes.defaults
@@ -743,6 +941,10 @@ final class AppSettings {
             || defaults.bool(forKey: Key.openOnCursorScreen.rawValue)
         autoSwitchInputSourceID = defaults.string(forKey: Key.autoSwitchInputSource.rawValue)
         paletteDraggable = defaults.bool(forKey: Key.paletteDraggable.rawValue)
+        animationsEnabled =
+            defaults.object(forKey: Key.animationsEnabled.rawValue) == nil
+            || defaults.bool(forKey: Key.animationsEnabled.rawValue)
+        iconStyle = defaults.string(forKey: Key.iconStyle.rawValue).flatMap(IconStyle.init) ?? .system
         palettePositions =
             defaults.dictionary(forKey: Key.palettePosition.rawValue)
             as? [String: [Double]] ?? [:]
@@ -758,6 +960,8 @@ final class AppSettings {
         fileSearchRemovedDefaultPatterns =
             defaults.stringArray(forKey: Key.fileSearchRemovedDefaultPatterns.rawValue) ?? []
         fileSearchShowInLauncher = defaults.bool(forKey: Key.fileSearchShowInLauncher.rawValue)
+        fileSearchIncludesHiddenFiles = defaults.bool(
+            forKey: Key.fileSearchIncludesHiddenFiles.rawValue)
         notesEnabled = defaults.bool(forKey: Key.notesEnabled.rawValue)
         dictationEnabled = defaults.bool(forKey: Key.dictationEnabled.rawValue)
         dictationMode =
@@ -774,6 +978,9 @@ final class AppSettings {
             defaults.object(forKey: Key.dictationAdaptsCapitalization.rawValue) == nil
             || defaults.bool(forKey: Key.dictationAdaptsCapitalization.rawValue)
         dictationLiveInsertion = defaults.bool(forKey: Key.dictationLiveInsertion.rawValue)
+        dictationPlaysSounds =
+            defaults.object(forKey: Key.dictationPlaysSounds.rawValue) == nil
+            || defaults.bool(forKey: Key.dictationPlaysSounds.rawValue)
         dictationIdleRelease =
             defaults.object(forKey: Key.dictationIdleRelease.rawValue)
             .flatMap { $0 as? Int }
@@ -787,6 +994,7 @@ final class AppSettings {
         notesShowsFormattingBar =
             defaults.object(forKey: Key.notesShowsFormattingBar.rawValue) == nil
             || defaults.bool(forKey: Key.notesShowsFormattingBar.rawValue)
+        notesShowsInMenuBar = defaults.bool(forKey: Key.notesShowsInMenuBar.rawValue)
         notesFolder = defaults.string(forKey: Key.notesFolder.rawValue)
         aiEnabled = defaults.bool(forKey: Key.aiEnabled.rawValue)
         mcpEnabled = defaults.bool(forKey: Key.mcpEnabled.rawValue)
@@ -801,6 +1009,9 @@ final class AppSettings {
             defaults.object(forKey: Key.snippetsShowInLauncher.rawValue) == nil
             || defaults.bool(forKey: Key.snippetsShowInLauncher.rawValue)
         snippetsFolder = defaults.string(forKey: Key.snippetsFolder.rawValue)
+        snippetDefaultAction =
+            defaults.string(forKey: Key.snippetDefaultAction.rawValue)
+            .flatMap(SnippetDefaultAction.init) ?? .paste
         // Opt-in, unlike its siblings: until it is asked for, nothing about extensions is loaded.
         extensionsEnabled = defaults.bool(forKey: Key.extensionsEnabled.rawValue)
         extensionsShowInLauncher =
@@ -861,6 +1072,12 @@ final class AppSettings {
         windowGap = defaults.integer(forKey: Key.windowGap.rawValue)
         windowCycle =
             defaults.string(forKey: Key.windowCycle.rawValue).flatMap(WindowCycle.init) ?? .off
+        windowWrapsDisplays =
+            defaults.object(forKey: Key.windowWrapsDisplays.rawValue) == nil
+            || defaults.bool(forKey: Key.windowWrapsDisplays.rawValue)
+        windowKeepsProportions =
+            defaults.object(forKey: Key.windowKeepsProportions.rawValue) == nil
+            || defaults.bool(forKey: Key.windowKeepsProportions.rawValue)
         windowLayoutsShowInLauncher =
             defaults.object(forKey: Key.windowLayoutsShowInLauncher.rawValue) == nil
             || defaults.bool(forKey: Key.windowLayoutsShowInLauncher.rawValue)
@@ -882,5 +1099,13 @@ final class AppSettings {
             defaults.object(forKey: Key.supportReminders.rawValue) == nil
             || defaults.bool(forKey: Key.supportReminders.rawValue)
         settingsFileEnabled = defaults.bool(forKey: Key.settingsFileEnabled.rawValue)
+        iCloudSyncEnabled = defaults.bool(forKey: Key.iCloudSyncEnabled.rawValue)
+        iCloudSyncDisabledCategories = Set(
+            (defaults.stringArray(forKey: Key.iCloudSyncDisabledCategories.rawValue) ?? [])
+                .compactMap(SyncCategory.init(rawValue:)))
+        iCloudSyncOptedInCategories = Set(
+            (defaults.stringArray(forKey: Key.iCloudSyncOptedInCategories.rawValue) ?? [])
+                .compactMap(SyncCategory.init(rawValue:)))
+        allowedDeepLinks = defaults.stringArray(forKey: Key.allowedDeepLinks.rawValue) ?? []
     }
 }

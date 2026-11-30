@@ -54,6 +54,8 @@ struct NoteEditorView: NSViewRepresentable {
         private var input: NoteEditorInput
         private var isInstalling = false
         private var undoObservers: [NotificationToken] = []
+        /// Typed tokens are macOS 26-only. `deinit` is nonisolated, so this cannot be a plain `Any?`.
+        nonisolated(unsafe) private var modernUndo: Any?
         /// Held here because the layout manager keeps its delegate weakly.
         private let fragmentProvider = NoteLayoutFragmentProvider()
 
@@ -62,6 +64,41 @@ struct NoteEditorView: NSViewRepresentable {
             input = parent.input
             renderer = NoteMarkdownRenderer(isEnabled: parent.rendersMarkdown)
             super.init()
+            if #available(macOS 26.0, *) {
+                installModernUndoObservers()
+            } else {
+                installLegacyUndoObservers()
+            }
+        }
+
+        deinit {
+            guard #available(macOS 26.0, *), let modern = modernUndo as? ModernUndo else { return }
+            for observer in modern.tokens {
+                NotificationCenter.default.removeObserver(observer)
+            }
+        }
+
+        @available(macOS 26.0, *)
+        private final class ModernUndo {
+            var tokens: [NotificationCenter.ObservationToken] = []
+        }
+
+        @available(macOS 26.0, *)
+        private func installModernUndoObservers() {
+            let center = NotificationCenter.default
+            let modern = ModernUndo()
+            modern.tokens = [
+                center.addObserver(of: editorUndoManager, for: .didUndoChange) { [weak self] _ in
+                    self?.sourceDidChange()
+                },
+                center.addObserver(of: editorUndoManager, for: .didRedoChange) { [weak self] _ in
+                    self?.sourceDidChange()
+                }
+            ]
+            modernUndo = modern
+        }
+
+        private func installLegacyUndoObservers() {
             let center = NotificationCenter.default
             undoObservers = [
                 NotificationToken(
@@ -140,6 +177,13 @@ struct NoteEditorView: NSViewRepresentable {
             guard !isInstalling else { return }
             renderer.selectionDidChange()
             reportFormatting()
+        }
+
+        func textView(
+            _ textView: NSTextView, willChangeSelectionFromCharacterRange oldRange: NSRange,
+            toCharacterRange newRange: NSRange
+        ) -> NSRange {
+            renderer.restingCaret(newRange, from: oldRange)
         }
 
         func textView(
@@ -230,6 +274,8 @@ struct NoteEditorView: NSViewRepresentable {
         textView.isContinuousSpellCheckingEnabled = false
         textView.smartInsertDeleteEnabled = false
         textView.usesFindBar = true
+        // Its affordance is a child window that drags a closed note back on screen.
+        textView.writingToolsBehavior = .none
         textView.allowsUndo = true
         textView.linkTextAttributes = [.foregroundColor: NSColor.linkColor, .cursor: NSCursor.pointingHand]
         textView.typingAttributes = NoteMarkdownStyler.literal
