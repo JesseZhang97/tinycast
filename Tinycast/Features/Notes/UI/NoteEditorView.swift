@@ -54,8 +54,8 @@ struct NoteEditorView: NSViewRepresentable {
         private var input: NoteEditorInput
         private var isInstalling = false
         private var undoObservers: [NotificationToken] = []
-        /// Typed tokens are macOS 26-only, so they cannot live in a stored array on 15.
-        private var modernUndo: Any?
+        /// Typed tokens are macOS 26-only. `deinit` is nonisolated, so this cannot be a plain `Any?`.
+        nonisolated(unsafe) private var modernUndo: Any?
         /// Held here because the layout manager keeps its delegate weakly.
         private let fragmentProvider = NoteLayoutFragmentProvider()
 
