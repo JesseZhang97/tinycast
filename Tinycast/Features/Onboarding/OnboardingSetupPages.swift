@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum OnboardingSetupPages {
     struct Pasting: View {
@@ -204,12 +205,8 @@ enum OnboardingSetupPages {
                         .allowsHitTesting(false)
                 }
             }
-            .dropDestination(for: URL.self, isEnabled: !model.importing) { files, _ in
-                if files.count == 1, let file = files.first { model.selectFile(file) }
-            }
-            .dropConfiguration { DropConfiguration(operation: $0.itemsCount == 1 ? .copy : .forbidden) }
-            .onDropSessionUpdated { session in
-                targeted = session.itemsCount == 1 && (session.phase == .entering || session.phase == .active)
+            .raycastFileDrop(isEnabled: !model.importing, targeted: $targeted) { file in
+                model.selectFile(file)
             }
         }
 
@@ -327,6 +324,35 @@ enum OnboardingSetupPages {
                 .frame(width: diameter, height: diameter)
                 .background(Theme.Onboarding.featureIconFill, in: Circle())
                 .accessibilityHidden(true)
+        }
+    }
+}
+
+private extension View {
+    /// The session-aware drop is macOS 26. Earlier systems take the file URL from `onDrop`.
+    @ViewBuilder
+    func raycastFileDrop(
+        isEnabled: Bool, targeted: Binding<Bool>, select: @escaping (URL) -> Void
+    ) -> some View {
+        if #available(macOS 26.0, *) {
+            self.dropDestination(for: URL.self, isEnabled: isEnabled) { files, _ in
+                if files.count == 1, let file = files.first { select(file) }
+            }
+            .dropConfiguration { DropConfiguration(operation: $0.itemsCount == 1 ? .copy : .forbidden) }
+            .onDropSessionUpdated { session in
+                targeted.wrappedValue =
+                    session.itemsCount == 1
+                    && (session.phase == .entering || session.phase == .active)
+            }
+        } else {
+            self.onDrop(of: [.fileURL], isTargeted: isEnabled ? targeted : .constant(false)) { providers in
+                guard isEnabled, providers.count == 1 else { return false }
+                _ = providers[0].loadObject(ofClass: URL.self) { object, _ in
+                    guard let url = object as? URL else { return }
+                    Task { @MainActor in select(url) }
+                }
+                return true
+            }
         }
     }
 }

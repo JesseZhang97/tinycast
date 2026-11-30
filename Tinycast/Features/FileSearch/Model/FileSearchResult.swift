@@ -28,8 +28,19 @@ struct FileSearchResult: Identifiable, Equatable, Sendable {
         self.name = url.lastPathComponent
         self.parentPath = Self.abbreviate(
             parent.path, homePath: homeDirectory.path)
-        self.parentName = parent.path == "/" ? "" : parent.lastPathComponent
+        // A directory URL may keep a trailing slash, so `/Applications` must not parent itself.
+        self.parentName = Self.enclosingFolderName(url.path)
         self.isDirectory = isDirectory
+    }
+
+    /// The folder that contains `path`, or empty when that folder is the disk root.
+    private static func enclosingFolderName(_ path: String) -> String {
+        var path = path
+        if path.count > 1, path.hasSuffix("/") { path.removeLast() }
+        guard let slash = path.lastIndex(of: "/"), slash != path.startIndex else { return "" }
+        let parent = path[..<slash]
+        guard let nameStart = parent.lastIndex(of: "/") else { return String(parent) }
+        return String(parent[parent.index(after: nameStart)...])
     }
 
     private static func abbreviate(_ path: String, homePath: String) -> String {

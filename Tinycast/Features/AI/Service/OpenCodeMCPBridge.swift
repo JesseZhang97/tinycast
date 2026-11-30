@@ -331,7 +331,8 @@ final class OpenCodeMCPBridge {
                     Task { @MainActor [weak self] in
                         guard let self else { return }
                         let task = Task { @MainActor [weak self] in
-                            await self?.receiveLegacy(connection)
+                            guard let self else { return }
+                            await self.receiveLegacy(connection)
                         }
                         self.connectionTasks.append(task)
                     }

@@ -38,6 +38,9 @@ availability error usually means upstream adopted another macOS 26 API. Put its 
   below macOS 26.
 - OpenCode's local MCP bridge uses `NetworkListener` on macOS 26 and `NWListener` below it. The
   choice is `ProcessInfo`, because a harness compiled at the 26 SDK floor folds `#available`.
+- Onboarding's Raycast file drop uses the macOS 26 session APIs there and `onDrop` below.
+- `HyperKeyEngine` has an explicit initializer. Its private stored properties hide the memberwise
+  one from the harness and from the Intel slice of a universal build.
 - Apple's directly constructed translation session is macOS 26-only. Translate reports that limitation
   on macOS 15 rather than crashing or preventing the rest of Quick Actions from working.
 - Typed `NotificationCenter` observers (`addObserver(of:for:)`, `DidTerminateApplicationMessage`)

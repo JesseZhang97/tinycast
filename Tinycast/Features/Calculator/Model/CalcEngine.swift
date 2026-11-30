@@ -249,12 +249,17 @@ enum CalcEngine {
                 payload: payload)
         }
 
-        return CalcPercent.evaluate(tokens, query: query) ?? CalcRounding.evaluate(tokens, query: query)
-            ?? CalcFinance.evaluate(tokens, query: query) ?? CalcGrowth.evaluate(tokens, query: query)
-            ?? CalcSpokenMath.evaluate(tokens, query: query)
-            ?? CalcStatistics.evaluate(tokens, query: query) ?? CalcRatePhrases.evaluate(tokens, query: query)
-            ?? CalcSubstance.evaluate(tokens, query: query) ?? CalcPixelDensity.evaluate(tokens, query: query)
-            ?? CalcPitch.evaluate(tokens, query: query)
+        // Split so the harness type-checker finishes; `??` across these calls does not.
+        if let percent = CalcPercent.evaluate(tokens, query: query) { return percent }
+        if let rounding = CalcRounding.evaluate(tokens, query: query) { return rounding }
+        if let finance = CalcFinance.evaluate(tokens, query: query) { return finance }
+        if let growth = CalcGrowth.evaluate(tokens, query: query) { return growth }
+        if let spoken = CalcSpokenMath.evaluate(tokens, query: query) { return spoken }
+        if let statistics = CalcStatistics.evaluate(tokens, query: query) { return statistics }
+        if let ratePhrase = CalcRatePhrases.evaluate(tokens, query: query) { return ratePhrase }
+        if let substance = CalcSubstance.evaluate(tokens, query: query) { return substance }
+        if let density = CalcPixelDensity.evaluate(tokens, query: query) { return density }
+        return CalcPitch.evaluate(tokens, query: query)
     }
 
     private static func paceInMinutes(_ query: String) -> String {
