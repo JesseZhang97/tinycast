@@ -2,18 +2,21 @@ import AppKit
 import Carbon.HIToolbox
 
 /// One dialog's panel; keys go through `sendEvent`, so Esc/↵ need no focused subview.
-final class DialogPanel: NSPanel {
+final class DialogPanel: NSPanel, AnimatedPanel {
     /// What the panel saw, not what it means: how far a step moves is the caller's business.
     enum Key {
         case cancel
         case confirm
         case increment
         case decrement
+        case tab
+        case backtab
     }
 
     var onKey: ((Key) -> Void)?
     /// Arrows are a control's keys, not the panel's; a text field needs them for its caret.
     var handlesArrowKeys = false
+    var handlesTabKey = false
     var acceptsLineBreaks = false
 
     init(content: NSView, cornerRadius: CGFloat) {
@@ -32,7 +35,7 @@ final class DialogPanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        animationBehavior = .documentWindow
+        followMotion()
         isReleasedWhenClosed = false
         content.wantsLayer = true
         content.layer?.cornerRadius = cornerRadius
@@ -53,6 +56,8 @@ final class DialogPanel: NSPanel {
             super.sendEvent(event)
         case kVK_Return, kVK_ANSI_KeypadEnter:
             onKey(.confirm)
+        case kVK_Tab where handlesTabKey && !hasMarkedText:
+            onKey(event.modifierFlags.contains(.shift) ? .backtab : .tab)
         case kVK_LeftArrow where handlesArrowKeys,
             kVK_DownArrow where handlesArrowKeys:
             onKey(.decrement)
@@ -66,8 +71,11 @@ final class DialogPanel: NSPanel {
 
     /// An input method commits its marked text on ↵, so that press is never a confirm.
     private func returnBelongsToText(_ event: NSEvent) -> Bool {
-        if (firstResponder as? NSTextView)?.hasMarkedText() == true { return true }
-        return acceptsLineBreaks && !event.modifierFlags.contains(.command)
+        hasMarkedText || (acceptsLineBreaks && !event.modifierFlags.contains(.command))
+    }
+
+    private var hasMarkedText: Bool {
+        (firstResponder as? NSTextView)?.hasMarkedText() == true
     }
 
     override var canBecomeKey: Bool { true }

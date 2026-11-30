@@ -1,7 +1,7 @@
 import Foundation
 
 /// The independently importable categories in a Raycast export, so the user can pick a subset.
-struct RaycastImportOptions: OptionSet, Sendable {
+struct RaycastImportOptions: OptionSet, Codable, Sendable {
     let rawValue: Int
     static let shortcuts = RaycastImportOptions(rawValue: 1 << 0)
     static let favorites = RaycastImportOptions(rawValue: 1 << 1)
@@ -55,15 +55,9 @@ enum RaycastImport {
                 settings.popToRootSeconds = secs
                 hasSettings = true
             }
-            if options.contains(.compactMode) {
-                if let compact = backup.settings?.compactMode {
-                    settings.compactMode = compact
-                    hasSettings = true
-                }
-                if let showFavorites = backup.settings?.showFavoritesInCompactMode {
-                    settings.showFavoritesInCompactMode = showFavorites
-                    hasSettings = true
-                }
+            if options.contains(.compactMode), let compact = backup.settings?.compactMode {
+                settings.compactMode = compact
+                hasSettings = true
             }
             if options.contains(.shortcuts) {
                 if let shift = backup.settings?.hyperKeyIncludesShift {

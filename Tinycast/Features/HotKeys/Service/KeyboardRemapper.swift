@@ -26,18 +26,25 @@ final class KeyboardRemapper {
 
     private(set) var mapping: HIDKeyMapping?
     private(set) var sawKarabinerConflict = false
+    var onKeyboardConnected: (() -> Void)?
 
     private let defaults: UserDefaults
-    private let recoveryKey: String
+    private let instanceLock: RemapInstanceLock?
     private let bootSessionID: String?
-    private var savedMappings: [String: SavedMapping]
+    private var savedMappings: [String: SavedMapping] = [:]
     private lazy var system: HIDEventSystem? = makeSystem()
 
-    init(defaults: UserDefaults = .standard, recoveryKey: String = "hyperKeyKeyboardMappings") {
+    private static let recoveryKey = "hyperKeyKeyboardMappings"
+
+    init(defaults: UserDefaults = .standard, instanceLock: RemapInstanceLock? = nil) {
         self.defaults = defaults
-        self.recoveryKey = recoveryKey
+        self.instanceLock = instanceLock
         bootSessionID = Self.currentBootSessionID()
-        let recovery = defaults.data(forKey: recoveryKey).flatMap {
+        reloadRecovery()
+    }
+
+    private func reloadRecovery() {
+        let recovery = defaults.data(forKey: Self.recoveryKey).flatMap {
             try? JSONDecoder().decode(Recovery.self, from: $0)
         }
         savedMappings = recovery?.bootSessionID == bootSessionID ? recovery?.keyboards ?? [:] : [:]
@@ -50,32 +57,40 @@ final class KeyboardRemapper {
         return system.keyboards.filter { system.keyMappings(of: $0).contains(mapping) }.map(\.name)
     }
 
+    var overriddenKeyboardNames: [String] {
+        guard let mapping, let system else { return [] }
+        return system.keyboards.filter { keyboard in
+            system.keyMappings(of: keyboard).contains { $0.source == mapping.source && $0 != mapping }
+        }.map(\.name)
+    }
+
     @discardableResult
     func apply(_ mapping: HIDKeyMapping?) -> Bool {
         self.mapping = mapping
-        guard mapping != nil || !savedMappings.isEmpty else { return true }
-        guard bootSessionID != nil else { return false }
         return reconcileAll().succeeded
     }
 
     func clearLeftovers() {
-        guard mapping == nil, !savedMappings.isEmpty else { return }
+        guard mapping == nil else { return }
         reconcileAll()
     }
 
-    func repair() -> Bool {
-        guard mapping != nil else { return false }
-        let result = reconcileAll()
-        return result.succeeded && result.changed
+    func repair() -> (succeeded: Bool, changed: Bool) {
+        guard mapping != nil else { return (true, false) }
+        return reconcileAll()
     }
 
     private func makeSystem() -> HIDEventSystem? {
         guard let system = HIDEventSystem() else { return nil }
         system.onKeyboardConnected = { [weak self, weak system] keyboard in
-            guard let self, let system,
-                mapping != nil || savedMappings[String(keyboard.registryID)] != nil
-            else { return }
-            update(keyboard, in: system)
+            guard let self, let system else { return }
+            _ = withOwnership(unavailable: Update.unchanged) {
+                guard mapping != nil || savedMappings[String(keyboard.registryID)] != nil else {
+                    return .unchanged
+                }
+                return update(keyboard, in: system)
+            }
+            onKeyboardConnected?()
         }
         system.watchConnections()
         return system
@@ -83,21 +98,36 @@ final class KeyboardRemapper {
 
     @discardableResult
     private func reconcileAll() -> (succeeded: Bool, changed: Bool) {
-        guard let system else { return (false, false) }
-        let keyboards = system.keyboards
-        sawKarabinerConflict = false
-        var failed = 0
-        var changed = false
-        for keyboard in keyboards {
-            switch update(keyboard, in: system) {
-            case .unchanged: break
-            case .changed: changed = true
-            case .failed: failed += 1
+        guard mapping != nil || defaults.object(forKey: Self.recoveryKey) != nil else { return (true, false) }
+        return withOwnership(unavailable: (false, false)) {
+            guard mapping != nil || !savedMappings.isEmpty else { return (true, false) }
+            guard bootSessionID != nil, let system else { return (false, false) }
+            let keyboards = system.keyboards
+            sawKarabinerConflict = false
+            var failed = 0
+            var changed = false
+            for keyboard in keyboards {
+                switch update(keyboard, in: system) {
+                case .unchanged: break
+                case .changed: changed = true
+                case .failed: failed += 1
+                }
             }
+            // A keyboard that refuses is skipped, and one connected later is placed by hot plug.
+            let succeeded =
+                mapping == nil ? savedMappings.isEmpty : keyboards.isEmpty || failed < keyboards.count
+            return (succeeded, changed)
         }
-        // A keyboard that refuses is skipped, and one connected later is placed by hot plug.
-        let succeeded = mapping == nil ? savedMappings.isEmpty : keyboards.isEmpty || failed < keyboards.count
-        return (succeeded, changed)
+    }
+
+    private func withOwnership<Result>(unavailable: Result, _ operation: () -> Result) -> Result {
+        guard let instanceLock else { return operation() }
+        let wasHeld = instanceLock.isHeld
+        guard instanceLock.acquire() else { return unavailable }
+        defer { if !wasHeld { instanceLock.release() } }
+        // Another owner may have changed the journal while this process was waiting.
+        reloadRecovery()
+        return operation()
     }
 
     @discardableResult
@@ -151,12 +181,12 @@ final class KeyboardRemapper {
     private func save(_ mapping: SavedMapping?, for id: String) {
         savedMappings[id] = mapping
         if savedMappings.isEmpty {
-            defaults.removeObject(forKey: recoveryKey)
+            defaults.removeObject(forKey: Self.recoveryKey)
         } else if let bootSessionID,
             let data = try? JSONEncoder().encode(
                 Recovery(bootSessionID: bootSessionID, keyboards: savedMappings))
         {
-            defaults.set(data, forKey: recoveryKey)
+            defaults.set(data, forKey: Self.recoveryKey)
         }
     }
 

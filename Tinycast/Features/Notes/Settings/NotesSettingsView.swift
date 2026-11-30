@@ -26,6 +26,11 @@ struct NotesSettingsView: View {
                     SettingsRowTitle(.notesOptions, "Show Formatting Bar")
                 }
                 .settingsEnabled(settings.notesEnabled && settings.notesRendersMarkdown)
+                Toggle(isOn: $settings.notesShowsInMenuBar) {
+                    SettingsRowTitle(.notesOptions, "Show in Menu Bar")
+                    Text("Right-click the icon to create or search notes.")
+                }
+                .settingsEnabled(settings.notesEnabled)
                 LabeledContent {
                     if settings.notesFolder != nil {
                         Button(
@@ -35,7 +40,9 @@ struct NotesSettingsView: View {
                     Button("Choose…", action: core.notesCoordinator.chooseNotesFolder)
                 } label: {
                     SettingsRowTitle(.notesOptions, "Notes Folder")
-                    Text((core.notesStore.notesDirectory.path as NSString).abbreviatingWithTildeInPath)
+                    Text(
+                        (AppPaths.contentFolder(settings.notesFolder, named: "Notes").path as NSString)
+                            .abbreviatingWithTildeInPath)
                 }
             } header: {
                 SettingsSectionHeader(.notesOptions)

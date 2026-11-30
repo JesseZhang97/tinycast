@@ -6,6 +6,7 @@ enum ExtensionSessionState: Equatable {
     case launching
     case rendered(RenderTree)
     case failed(String)
+    case needsPreferences(String)
     /// A no-view command that ran to completion.
     case finished
 }
@@ -201,7 +202,7 @@ final class ExtensionManager: ExtensionRuntimeDelegate, ExtensionHostContext {
         appearance: ExtensionAppearance?
     ) -> EntryIcon {
         if let appearance {
-            return .tintedSymbol(name: appearance.symbol, tint: appearance.tint.symbolTint)
+            return .tile(symbol: appearance.symbol, tint: SettingsTab.extensions.tint)
         }
         guard let path = commandIconPath(command, in: owner) ?? owner.iconPath else {
             return .symbol("puzzlepiece.extension")
@@ -317,6 +318,19 @@ final class ExtensionManager: ExtensionRuntimeDelegate, ExtensionHostContext {
         return failed
     }
 
+    /// Store installs: the ones another Mac can fetch again by handle and name.
+    var storeInstalled: [InstalledExtension] {
+        let tracked = storeVersions.tracked
+        return installed.filter { tracked.contains($0.manifest.name) }
+    }
+
+    func installFromStore(handle: String, name: String) async throws {
+        guard let listing = try await ExtensionStoreClient().lookup(handle: handle, name: name) else {
+            throw ExtensionStoreError.notAnExtension
+        }
+        try await install(listing, onProgress: { _ in })
+    }
+
     /// Replaces only the extension's directory, so its preferences and storage carry over.
     private func installFromStore(
         _ listing: ExtensionListing,
@@ -340,17 +354,12 @@ final class ExtensionManager: ExtensionRuntimeDelegate, ExtensionHostContext {
         if backgroundRef?.extensionName == installedExtension.manifest.name {
             await abortBackgroundRun()
         }
-        let entryIDs = installedExtension.manifest.commands.map {
-            ExtensionCommandRef(
-                extensionName: installedExtension.manifest.name, commandName: $0.name
-            ).entryID
-        }
         try? ExtensionCatalog.uninstall(installedExtension)
         storage.removeAll(extension: installedExtension.manifest.name)
         commandMetadata.removeAll(extension: installedExtension.manifest.name)
         untrack(installedExtension.manifest.name)
         appearances.set(nil, for: installedExtension.manifest.name)
-        onDidUninstall?(entryIDs)
+        onDidUninstall?(installedExtension.commandEntryIDs)
         await refresh()
     }
 
@@ -405,7 +414,8 @@ final class ExtensionManager: ExtensionRuntimeDelegate, ExtensionHostContext {
         guard missing.isEmpty else {
             running = ExtensionCommandRef(
                 extensionName: owner.manifest.name, commandName: command.name)
-            state = .failed(ExtensionLaunchError.missingPreferences(missing).localizedDescription)
+            state = .needsPreferences(
+                ExtensionLaunchError.missingPreferences(missing).localizedDescription)
             return
         }
         guard let bundle = owner.bundleURL(for: command) else {
@@ -477,6 +487,7 @@ final class ExtensionManager: ExtensionRuntimeDelegate, ExtensionHostContext {
             preferences: storage.resolvedPreferences(
                 extension: owner.manifest.name, schemas: schemas),
             caches: storage.caches(extension: owner.manifest.name),
+            formValues: storage.formValues(extension: owner.manifest.name, command: command.name),
             arguments: command.completeArguments(arguments),
             fallbackText: fallbackText,
             launchType: launchType,
@@ -1007,6 +1018,7 @@ final class ExtensionManager: ExtensionRuntimeDelegate, ExtensionHostContext {
         }
         coordinator?.runExtensionCommand(
             entry(for: command, in: owner), arguments: link.arguments,
-            fallbackText: link.fallbackText, launchType: link.launchType)
+            fallbackText: link.fallbackText, launchType: link.launchType,
+            launchContext: link.launchContext)
     }
 }

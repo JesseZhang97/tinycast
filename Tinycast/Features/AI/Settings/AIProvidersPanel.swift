@@ -45,11 +45,13 @@ struct AIProvidersPanel: View {
     @Environment(AISettingsStore.self) private var settings
     @Environment(ChatGPTSubscriptionManager.self) private var subscription
     @Environment(InstalledAIManager.self) private var installedAI
+    @Environment(MainAppLink.self) private var mainApp
 
     let onDone: () -> Void
 
     @State private var selection: AIProviderRoute?
     @State private var keyStatuses: [UUID: Bool] = [:]
+    @State private var connectionsWithHeaders: Set<UUID> = []
     @State private var keyError = false
     @State private var editor: AIConnectionEditorTarget?
     @State private var pendingRemoval: AIConnection?
@@ -58,6 +60,7 @@ struct AIProvidersPanel: View {
     @State private var tab = AIProviderTab.overview
 
     private let keyStore = KeychainSecretStore.aiAPIKeys
+    private let headerStore = KeychainSecretStore.aiRequestHeaders
 
     var body: some View {
         VStack(spacing: 0) {
@@ -166,13 +169,13 @@ struct AIProvidersPanel: View {
     }
 
     private var listActions: some View {
-        HStack(spacing: Theme.Spacing.xs) {
+        HStack(spacing: 0) {
             Menu {
                 ForEach(AIProviderKind.allCases) { provider in
                     Button(provider.title) {
                         editor = AIConnectionEditorTarget(
                             connection: AIConnection(provider: provider),
-                            hasStoredKey: false, isNew: true)
+                            hasStoredKey: false, headers: [:], isNew: true)
                     }
                 }
             } label: {
@@ -187,7 +190,12 @@ struct AIProvidersPanel: View {
             Button {
                 pendingRemoval = selectedConnection
             } label: {
+                // A borderless button hits only its glyph's bounds, and a minus is a hairline.
                 Image(systemName: "minus")
+                    .frame(
+                        width: Theme.Size.settingsRowButton, height: Theme.Size.settingsRowButton
+                    )
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .disabled(selectedConnection == nil)
@@ -196,7 +204,7 @@ struct AIProvidersPanel: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, Theme.Spacing.xl)
-        .padding(.vertical, Theme.Spacing.md)
+        .padding(.vertical, Theme.Spacing.xxs)
     }
 
     // MARK: - Detail
@@ -284,8 +292,14 @@ struct AIProvidersPanel: View {
         if !settings.isRouteEnabled(.appleIntelligence) { turnedOffSection() }
         Section {
             LabeledContent {
-                Text(available ? "Ready" : "Unavailable")
-                    .foregroundStyle(.secondary)
+                if available {
+                    Text("Ready")
+                        .foregroundStyle(.secondary)
+                } else if AIProviderFactory.appleIntelligenceStatus().isSupported {
+                    Button("Open System Settings…") {
+                        NSWorkspace.shared.open(AppleIntelligence.settingsURL)
+                    }
+                }
             } label: {
                 Text(AppleIntelligence.title)
                 Text(
@@ -357,10 +371,10 @@ struct AIProvidersPanel: View {
         case .idle, .starting:
             checkingRow("Codex")
         case .signedOut:
-            signInRow(.codex, check: { subscription.refresh() })
+            signInRow(.codex, check: { refresh(.codex) })
         case .connected:
             LabeledContent {
-                Button("Refresh") { subscription.refresh() }
+                Button("Refresh") { refresh(.codex) }
             } label: {
                 Text("Ready")
                 Text("\(subscription.models.count) models available")
@@ -382,20 +396,13 @@ struct AIProvidersPanel: View {
                     }
                 }
             }
-            if let limits = subscription.rateLimits {
-                if let primary = limits.primary {
-                    usageRow(primary, fallbackTitle: String(localized: "Primary window"))
-                }
-                if let secondary = limits.secondary {
-                    usageRow(secondary, fallbackTitle: String(localized: "Secondary window"))
-                }
-            }
+            ForEach(subscription.usage?.windows ?? []) { usageRow($0) }
             if let executable = subscription.executable { commandRow(executable) }
         case .unavailable(let message):
             LabeledContent {
                 HStack(spacing: Theme.Spacing.sm) {
                     Button("Install Codex CLI…") { NSWorkspace.shared.open(InstalledAIKind.codex.installURL) }
-                    Button("Check Again") { subscription.refresh() }
+                    Button("Check Again") { refresh(.codex) }
                 }
                 .fixedSize()
             } label: {
@@ -403,7 +410,7 @@ struct AIProvidersPanel: View {
                 Text(message)
             }
         case .failed(let message):
-            failedRow(message, retry: { subscription.refresh() })
+            failedRow(message, retry: { refresh(.codex) })
         }
     }
 
@@ -415,19 +422,19 @@ struct AIProvidersPanel: View {
             checkingRow(kind.title)
         case .ready:
             LabeledContent {
-                Button("Refresh") { installedAI.refresh(kind: kind) }
+                Button("Refresh") { refresh(kind) }
             } label: {
                 Text("Ready")
                 Text("\(status.models.count) models available")
             }
             if let account = status.account { accountRow(account, kind: kind) }
         case .signInRequired:
-            signInRow(kind, check: { installedAI.refresh(kind: kind) })
+            signInRow(kind, check: { refresh(kind) })
         case .notInstalled:
             LabeledContent {
                 HStack(spacing: Theme.Spacing.sm) {
                     Button("Install…") { NSWorkspace.shared.open(kind.installURL) }
-                    Button("Check Again") { installedAI.refresh(kind: kind) }
+                    Button("Check Again") { refresh(kind) }
                 }
                 .fixedSize()
             } label: {
@@ -435,7 +442,7 @@ struct AIProvidersPanel: View {
                 Text("Tinycast could not find the \(kind.command) command.")
             }
         case .failed(let message):
-            failedRow(message, retry: { installedAI.refresh(kind: kind) })
+            failedRow(message, retry: { refresh(kind) })
         }
         if let executable = status.executable { commandRow(executable) }
     }
@@ -478,6 +485,12 @@ struct AIProvidersPanel: View {
         }
     }
 
+    /// Both processes check: this one shows the answer, and the main app is the one using the tool.
+    private func refresh(_ kind: InstalledAIKind) {
+        if kind == .codex { subscription.refresh() } else { installedAI.refresh(kind: kind) }
+        mainApp.send(.refreshInstalledAI(kind))
+    }
+
     private func signInRow(_ kind: InstalledAIKind, check: @escaping () -> Void) -> some View {
         LabeledContent {
             HStack(spacing: Theme.Spacing.sm) {
@@ -501,18 +514,17 @@ struct AIProvidersPanel: View {
         }
     }
 
-    private func usageRow(
-        _ window: ChatGPTSubscription.UsageWindow, fallbackTitle: String
-    ) -> some View {
-        LabeledContent {
+    private func usageRow(_ window: PlanUsage.Window) -> some View {
+        let remaining = Int((100 - window.usedPercent).rounded())
+        return LabeledContent {
             HStack(spacing: Theme.Spacing.md) {
-                ProgressView(value: Double(window.remainingPercent), total: 100)
+                ProgressView(value: Double(remaining), total: 100)
                     .frame(width: Theme.Size.aiUsageBar)
-                Text("\(window.remainingPercent)% left")
+                Text("\(remaining)% left")
                     .monospacedDigit()
             }
         } label: {
-            Text(usageTitle(window, fallback: fallbackTitle))
+            Text(window.title)
             if let reset = window.resetsAt {
                 Text("Resets \(reset, style: .relative)")
             }
@@ -568,6 +580,11 @@ struct AIProvidersPanel: View {
                 Text(keyStatus(connection))
                     .foregroundStyle(
                         keyIsMissing(connection) ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+            }
+            if connectionsWithHeaders.contains(connection.id) {
+                LabeledContent("Request headers") {
+                    Text("Stored in Keychain").foregroundStyle(.secondary)
+                }
             }
             if keyError {
                 Label("The login Keychain could not be accessed.", systemImage: "exclamationmark.triangle")
@@ -764,14 +781,18 @@ struct AIProvidersPanel: View {
     }
 
     private func routeToggle(_ route: AIProviderRoute) -> some View {
-        Toggle(
+        // Off for display only: the stored choice belongs to the reader, not to this Mac.
+        let unsupported =
+            route == .appleIntelligence && !AIProviderFactory.appleIntelligenceStatus().isSupported
+        return Toggle(
             "Enable \(title(for: route))",
             isOn: Binding(
-                get: { settings.isRouteEnabled(route.source) },
+                get: { !unsupported && settings.isRouteEnabled(route.source) },
                 set: { settings.setRoute(route.source, enabled: $0) })
         )
         .labelsHidden()
         .toggleStyle(.switch)
+        .disabled(unsupported)
     }
 
     private var removalPresented: Binding<Bool> {
@@ -782,27 +803,37 @@ struct AIProvidersPanel: View {
 
     private func keyIsMissing(_ connection: AIConnection) -> Bool {
         keyStatuses[connection.id] != true && !AIEndpointPolicy.isLoopback(connection.baseURL)
+            && !connectionsWithHeaders.contains(connection.id)
     }
 
     private func keyStatus(_ connection: AIConnection) -> String {
         if keyStatuses[connection.id] == true { return String(localized: "Stored in Keychain") }
-        return AIEndpointPolicy.isLoopback(connection.baseURL)
-            ? String(localized: "None needed locally") : String(localized: "Missing")
+        if AIEndpointPolicy.isLoopback(connection.baseURL) {
+            return String(localized: "None needed locally")
+        }
+        return connectionsWithHeaders.contains(connection.id)
+            ? String(localized: "Not set") : String(localized: "Missing")
     }
 
     private func edit(_ connection: AIConnection) {
-        editor = AIConnectionEditorTarget(
-            connection: connection,
-            hasStoredKey: keyStatuses[connection.id] == true,
-            isNew: false)
+        do {
+            editor = AIConnectionEditorTarget(
+                connection: connection,
+                hasStoredKey: keyStatuses[connection.id] == true,
+                headers: try headerStore.values(for: connection.id),
+                isNew: false)
+        } catch {
+            // An editor opened without the saved headers would erase them on Save.
+            keyError = true
+        }
     }
 
     private func saveConnection(
-        _ connection: AIConnection, key: String, isNew: Bool
+        _ connection: AIConnection, key: String, headers: [String: String], isNew: Bool
     ) -> String? {
         let outcome = AIConnectionKeyPolicy.resolve(
             enteredKey: key, connection: connection, saved: settings.connection(id: connection.id),
-            hasStoredKey: keyStatuses[connection.id] == true)
+            hasStoredKey: keyStatuses[connection.id] == true, hasHeaders: !headers.isEmpty)
         do {
             switch outcome {
             case .store(let key): try keyStore.setSecret(key, for: connection.id)
@@ -810,6 +841,7 @@ struct AIProvidersPanel: View {
             case .keep: break
             case .reject(let message): return message
             }
+            try headerStore.setValues(headers, for: connection.id)
             settings.save(connection)
             editor = nil
             selection = .api(connection.id)
@@ -827,6 +859,7 @@ struct AIProvidersPanel: View {
     private func removeConnection(_ connection: AIConnection) {
         do {
             try keyStore.removeSecret(for: connection.id)
+            try headerStore.removeSecret(for: connection.id)
             settings.removeConnection(id: connection.id)
             pendingRemoval = nil
             loadKeyStatuses()
@@ -840,27 +873,20 @@ struct AIProvidersPanel: View {
         core.showMessage(String(localized: "Copied \(kind.signInCommand)"))
     }
 
-    private func usageTitle(
-        _ window: ChatGPTSubscription.UsageWindow, fallback: String
-    ) -> String {
-        guard let minutes = window.durationMinutes else { return fallback }
-        if minutes >= 1_440 { return String(localized: "\(minutes / 1_440)-day window") }
-        if minutes >= 60 { return String(localized: "\(minutes / 60)-hour window") }
-        return String(localized: "\(minutes)-minute window")
-    }
-
     private func loadKeyStatuses() {
         var statuses: [UUID: Bool] = [:]
+        var withHeaders: Set<UUID> = []
         do {
             for connection in settings.connections {
                 statuses[connection.id] = try keyStore.hasSecret(for: connection.id)
+                if try headerStore.hasSecret(for: connection.id) { withHeaders.insert(connection.id) }
             }
-            keyStatuses = statuses
             keyError = false
         } catch {
-            keyStatuses = statuses
             keyError = true
         }
+        keyStatuses = statuses
+        connectionsWithHeaders = withHeaders
     }
 }
 
