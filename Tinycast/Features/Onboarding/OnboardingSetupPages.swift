@@ -328,6 +328,15 @@ enum OnboardingSetupPages {
     }
 }
 
+@MainActor
+private func fileURL(from provider: NSItemProvider) async -> URL? {
+    await withCheckedContinuation { continuation in
+        provider.loadObject(ofClass: URL.self) { object, _ in
+            continuation.resume(returning: object as? URL)
+        }
+    }
+}
+
 private extension View {
     /// The session-aware drop is macOS 26. Earlier systems take the file URL from `onDrop`.
     @ViewBuilder
@@ -347,9 +356,9 @@ private extension View {
         } else {
             self.onDrop(of: [.fileURL], isTargeted: isEnabled ? targeted : .constant(false)) { providers in
                 guard isEnabled, providers.count == 1 else { return false }
-                _ = providers[0].loadObject(ofClass: URL.self) { object, _ in
-                    guard let url = object as? URL else { return }
-                    Task { @MainActor in select(url) }
+                let provider = providers[0]
+                Task { @MainActor in
+                    if let url = await fileURL(from: provider) { select(url) }
                 }
                 return true
             }

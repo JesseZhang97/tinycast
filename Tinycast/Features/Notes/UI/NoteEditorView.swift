@@ -54,6 +54,8 @@ struct NoteEditorView: NSViewRepresentable {
         private var input: NoteEditorInput
         private var isInstalling = false
         private var undoObservers: [NotificationToken] = []
+        /// Typed tokens are macOS 26-only, so they cannot live in a stored array on 15.
+        private var modernUndo: Any?
         /// Held here because the layout manager keeps its delegate weakly.
         private let fragmentProvider = NoteLayoutFragmentProvider()
 
@@ -62,6 +64,41 @@ struct NoteEditorView: NSViewRepresentable {
             input = parent.input
             renderer = NoteMarkdownRenderer(isEnabled: parent.rendersMarkdown)
             super.init()
+            if #available(macOS 26.0, *) {
+                installModernUndoObservers()
+            } else {
+                installLegacyUndoObservers()
+            }
+        }
+
+        deinit {
+            guard #available(macOS 26.0, *), let modern = modernUndo as? ModernUndo else { return }
+            for observer in modern.tokens {
+                NotificationCenter.default.removeObserver(observer)
+            }
+        }
+
+        @available(macOS 26.0, *)
+        private final class ModernUndo {
+            var tokens: [NotificationCenter.ObservationToken] = []
+        }
+
+        @available(macOS 26.0, *)
+        private func installModernUndoObservers() {
+            let center = NotificationCenter.default
+            let modern = ModernUndo()
+            modern.tokens = [
+                center.addObserver(of: editorUndoManager, for: .didUndoChange) { [weak self] _ in
+                    self?.sourceDidChange()
+                },
+                center.addObserver(of: editorUndoManager, for: .didRedoChange) { [weak self] _ in
+                    self?.sourceDidChange()
+                }
+            ]
+            modernUndo = modern
+        }
+
+        private func installLegacyUndoObservers() {
             let center = NotificationCenter.default
             undoObservers = [
                 NotificationToken(
